@@ -17,21 +17,32 @@ import type { JobCard } from "@/types/api";
  * API side): job number, customer info, date, a product/bin/colour/size/quantity row, a rush
  * flag, and a special-instructions block. One job card per page.
  */
-export function buildJobCardPrintHtml(orderId: number, cards: JobCard[]): string {
+export function buildJobCardPrintHtml(
+  orderId: number,
+  cards: JobCard[],
+  images: StampImages = {},
+): string {
   const pages = cards.length > 0
-    ? cards.map(cardHtml).join("\n")
+    ? cards.map((card) => cardHtml(card, images[card.jobNo])).join("\n")
     : `<div class="page"><p class="empty">No job cards have been printed for order ${orderId} yet.</p></div>`;
 
   return documentHtml(`Job card — order ${orderId}`, pages);
 }
 
+/** Stamp artwork as data URLs, keyed by job number (see loadStampImages). A job may have none. */
+export type StampImages = Record<string, string>;
+
 /**
  * The same cards as one document for a whole batch, e.g. every order in a run. One job card per
  * page, in the order given. `title` names the document in the print dialog.
  */
-export function buildJobCardBatchPrintHtml(title: string, cards: JobCard[]): string {
+export function buildJobCardBatchPrintHtml(
+  title: string,
+  cards: JobCard[],
+  images: StampImages = {},
+): string {
   const pages = cards.length > 0
-    ? cards.map(cardHtml).join("\n")
+    ? cards.map((card) => cardHtml(card, images[card.jobNo])).join("\n")
     : `<div class="page"><p class="empty">There are no job cards to print.</p></div>`;
 
   return documentHtml(title, pages);
@@ -76,6 +87,18 @@ function documentHtml(title: string, pages: string): string {
     font-weight: bold;
     font-size: 12px;
   }
+  /* The artwork sits bottom left, the instructions to its right, as on the old card. */
+  .lower { margin-top: 16px; display: flex; gap: 20px; align-items: flex-start; }
+  .art {
+    flex: 0 0 auto;
+    width: 3in;
+    height: 3in;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .art img { max-width: 100%; max-height: 100%; }
+  .lower .instructions { flex: 1; margin-top: 0; }
   .instructions {
     margin-top: 16px;
     font-size: 12px;
@@ -107,7 +130,7 @@ function esc(value: string): string {
     .replace(/>/g, "&gt;");
 }
 
-function cardHtml(card: JobCard): string {
+function cardHtml(card: JobCard, image?: string): string {
   const size =
     card.width != null && card.height != null
       ? `${(card.width / 100).toFixed(2)} x ${(card.height / 100).toFixed(2)}`
@@ -133,9 +156,12 @@ function cardHtml(card: JobCard): string {
 
   ${card.rush ? `<div class="rush">RUSH</div>` : ""}
 
-  <div class="instructions">
-    <span class="label">Special Instructions</span>
-    <div class="box">${card.holdMemo ? esc(card.holdMemo) : ""}</div>
+  <div class="lower">
+    ${image ? `<div class="art"><img src="${esc(image)}" alt="Stamp artwork" /></div>` : ""}
+    <div class="instructions">
+      <span class="label">Special Instructions</span>
+      <div class="box">${card.holdMemo ? esc(card.holdMemo) : ""}</div>
+    </div>
   </div>
 </div>`;
 }

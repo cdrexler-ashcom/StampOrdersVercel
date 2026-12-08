@@ -61,7 +61,7 @@ Navigation is grouped by the job being done rather than by the screen that used 
 
 | VB6 form | Why |
 | --- | --- |
-| `SelectPrinter.frm`, `PrinterSet.bas` | The browser print dialog does this, including printer choice, page setup and PDF export. |
+| `SelectPrinter.frm`, `PrinterSet.bas` | The browser print dialog does this for reports and documents, including printer choice, page setup and PDF export. Despatch labels are the exception: they need a named printer with no dialog (see Direct label printing below). |
 | `frmViewer.frm` | A Crystal Reports preview host. Documents render in the page. |
 | `Form3.frm` | No reachable entry point found. |
 | `rmenu.Frm` | Superseded by `menu.Frm`. |
@@ -165,3 +165,33 @@ same fact and were previously invisible.
 **Types.** `src/types/api.ts` mirrors the C# contracts by hand. Enums are unions of the C#
 member names, matching the `JsonStringEnumConverter` registered in `Program.cs`. If the
 API contracts change, this file is the single place to update.
+
+**Direct label printing (proposed, not built; M35, M37).** The old Scan Tracking screen printed two
+labels on Accept as plain text through the Windows driver, each to a named printer: a return label
+(10pt) and a delivery label (16pt Arial Narrow Bold). Each workstation kept its own pair of
+printer names in the registry. If a name was not installed, the label went to the Windows default
+printer with no warning. No ZPL was involved. The new app cannot do this from the browser, and
+the label printers will be installed on the Windows server that hosts the app, so the API prints
+them: `GET /api/printers` lists the server's printers, and a print endpoint draws the label
+lines the API already returns (`GET /api/tracking/labels/{invoiceNo}`) to the chosen printer, one
+job per label. The scan dialog calls it on Accept. A missing or failing printer is an error that
+names the printer, not a silent default, and the scan dialog offers the print dialog as a
+fallback. A settings screen picks the return and delivery printers and prints a test label.
+Requirements: printers installed for the whole machine, the API's service account allowed to
+print to them, and the server able to reach each printer (network printers suit best; a
+server off-site needs a VPN). Open: whether each despatch workstation has its own printer pair
+or one pair serves the site (T1), where the names are stored, and whether the tracking number
+should still save when printing fails.
+
+**Invoice run: one run at a time (start and end run kept in the API).** The legacy Print Invoices form
+(`PrtInvoice.frm`) had Start Run and End Run boxes. Since a change dated 30/09/20 it only used Start
+Run: it fetched that single run (`GetOrdsByRun(Start, Start)`), the End Run box was hidden (its text
+still defaults to "3") and the printouts selected `RunNo = StartRun`. The same change made each run one
+job: runs 1, 2, 5 and 6 print delivery dockets (5, 6 added 29/01/21), runs 3 and 7 print invoices, and
+the form refuses any other run number. Nothing in the legacy code says why; the note only records the
+change. The new screen follows it: one **Run** choice (the six standard runs, plus any other run that has live orders, such as run 4, offered as an invoice run until Phil says whether it is retired; see QUESTIONS-FOR-PHIL.md), sent to the API as both
+`startRun` and `endRun`. The API's staging request still accepts a start and end run (a missing end
+run means "every run from the start up", and both missing means every run), so a range screen can come
+back without an API change. The earlier UI sent a start run alone, which staged that run and every
+higher run, something the old form never did. Posting still posts whatever is staged, so staging a
+single run is what keeps a run's dockets and invoices apart.

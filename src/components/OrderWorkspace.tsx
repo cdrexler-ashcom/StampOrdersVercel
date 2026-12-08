@@ -20,8 +20,8 @@ import { AddLineDialog } from "@/components/AddLineDialog";
 import { CreditCheckPanel } from "@/components/CreditCheckPanel";
 import { CustomerPicker } from "@/components/CustomerPicker";
 import { EditLineDialog } from "@/components/EditLineDialog";
-import { EditOrderDialog } from "@/components/EditOrderDialog";
 import { ExistingOpenOrderDialog } from "@/components/ExistingOpenOrderDialog";
+import { InvoiceEntityPicker } from "@/components/InvoiceEntityPicker";
 import { JobCardIndicator, JobCardPanel } from "@/components/JobCardPanel";
 import { ProofDialog } from "@/components/ProofDialog";
 import {
@@ -119,7 +119,6 @@ export function OrderWorkspace({ initialOrderId }: { initialOrderId?: number }) 
   const [addLineOpen, setAddLineOpen] = useState(false);
   const [jobCardOpen, setJobCardOpen] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
-  const [editOrderOpen, setEditOrderOpen] = useState(false);
   const [editLine, setEditLine] = useState<OrderLine | null>(null);
   const [deleteLine, setDeleteLine] = useState<OrderLine | null>(null);
   const [proofJobNo, setProofJobNo] = useState<string | null>(null);
@@ -180,7 +179,6 @@ export function OrderWorkspace({ initialOrderId }: { initialOrderId?: number }) 
     addLineOpen ||
     jobCardOpen ||
     confirmDelete ||
-    editOrderOpen ||
     editLine !== null ||
     deleteLine !== null ||
     proofJobNo !== null;
@@ -428,13 +426,6 @@ export function OrderWorkspace({ initialOrderId }: { initialOrderId?: number }) 
               )}
               {/* Labels say what each button does (customer feedback, Nov 2026: they didn't know
                   what "More fields", "Invoice run" and "Job card" did). */}
-              <Button
-                onClick={() => setEditOrderOpen(true)}
-                title="Edit freight, price code, company, delivery docket and paid for this order"
-              >
-                <Pencil className="size-3.5" />
-                Edit order
-              </Button>
               <Button variant="danger" onClick={() => setConfirmDelete(true)}>
                 <Trash2 className="size-3.5" />
                 Delete
@@ -870,6 +861,66 @@ export function OrderWorkspace({ initialOrderId }: { initialOrderId?: number }) 
           </Card>
 
           {creditCustId != null && <CreditCheckPanel custId={creditCustId} />}
+
+          {/* Rarely changed fields, in the third column, under Totals and the credit panel, so
+              opening it does not push the Lines card down. A closed <details> keeps its contents
+              out of the tab order. Each field saves as you leave it. */}
+          {!isCreate && (
+            <details className="group rounded-lg border border-slate-200 bg-white">
+              <summary className="cursor-pointer select-none px-3 py-2 text-sm font-medium text-slate-600 hover:text-slate-900">
+                More order options
+                <span className="ml-2 text-xs font-normal text-slate-400">
+                  price code, freight, company, docket, paid
+                </span>
+              </summary>
+              <div className="grid grid-cols-2 gap-3 border-t border-slate-200 p-3">
+                <Field label="Price code">
+                  <InlineControl
+                    value={order!.priceCode != null ? String(order!.priceCode) : null}
+                    maxLength={4}
+                    onSave={(v) => {
+                      if (v === null) return savePatch({ priceCode: null });
+                      if (Number.isInteger(Number(v))) savePatch({ priceCode: Number(v) });
+                    }}
+                  />
+                </Field>
+                <Field label="Freight amount">
+                  <InlineControl
+                    value={order!.freight != null ? String(order!.freight) : null}
+                    maxLength={10}
+                    onSave={(v) => {
+                      if (v === null) return savePatch({ freight: null });
+                      if (Number.isFinite(Number(v)) && Number(v) >= 0)
+                        savePatch({ freight: Number(v) });
+                    }}
+                  />
+                </Field>
+                <Field label="Company" className="col-span-2">
+                  <InvoiceEntityPicker
+                    value={order!.invoiceComp}
+                    onChange={(state) => savePatch({ invoiceComp: state })}
+                  />
+                </Field>
+                <div className="col-span-2 flex flex-wrap items-center gap-x-4 gap-y-1">
+                  <Checkbox
+                    label="Freight applies"
+                    checked={order!.freightApplies}
+                    onChange={(e) => savePatch({ freightApplies: e.target.checked })}
+                  />
+                  <Checkbox
+                    label="Delivery docket"
+                    checked={order!.direct}
+                    onChange={(e) => savePatch({ direct: e.target.checked })}
+                  />
+                  <Checkbox
+                    label="Marked paid"
+                    checked={order!.paid}
+                    onChange={(e) => savePatch({ paid: e.target.checked })}
+                  />
+                </div>
+              </div>
+            </details>
+          )}
         </div>
       </div>
 
@@ -1012,12 +1063,6 @@ export function OrderWorkspace({ initialOrderId }: { initialOrderId?: number }) 
             orderId={order.orderId}
             customer={activeCustomer}
             defaultDiscountPct={activeCustomer?.discPct ?? 0}
-          />
-
-          <EditOrderDialog
-            open={editOrderOpen}
-            onClose={() => setEditOrderOpen(false)}
-            order={order}
           />
 
           <EditLineDialog

@@ -7,6 +7,7 @@ import { Badge, Button, EmptyState, ErrorState, Modal, Spinner } from "@/compone
 import { orders } from "@/lib/endpoints";
 import { date, qty as formatQty, text } from "@/lib/format";
 import { buildJobCardPrintHtml } from "@/lib/jobCardPrint";
+import { loadStampImages } from "@/lib/jobCardImages";
 import { printReportHtml } from "@/lib/print";
 
 /**
@@ -54,9 +55,9 @@ export function JobCardPanel({
 
   const cards = query.data ?? [];
 
-  const handlePrint = () => {
-    const html = buildJobCardPrintHtml(orderId, cards);
-    printReportHtml(html);
+  const handlePrint = async () => {
+    const images = await loadStampImages(cards.map((c) => c.jobNo));
+    printReportHtml(buildJobCardPrintHtml(orderId, cards, images));
   };
 
   return (

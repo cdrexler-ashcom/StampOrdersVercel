@@ -12,10 +12,23 @@
 
 const FRAME_ID = "report-print-frame";
 
-/** Prints (Save as PDF) a report from its already-fetched HTML. */
-export function printReportHtml(html: string): void {
-  if (typeof document === "undefined") return;
+/**
+ * Prints (Save as PDF) a report from its already-fetched HTML.
+ *
+ * The returned promise settles once the print dialog has closed (the browser's `afterprint`), so a
+ * caller can ask "did they print correctly?" afterwards, as the legacy form did after PrintOut. A
+ * browser that never fires `afterprint` settles it after two minutes so a caller is not left
+ * waiting. Callers that don't care can ignore it.
+ */
+export function printReportHtml(html: string): Promise<void> {
+  if (typeof document === "undefined") return Promise.resolve();
 
+  return new Promise<void>((resolve) => {
+    startReportPrint(html, resolve);
+  });
+}
+
+function startReportPrint(html: string, done: () => void): void {
   document.getElementById(FRAME_ID)?.remove();
 
   const blobUrl = URL.createObjectURL(new Blob([html], { type: "text/html" }));
@@ -42,16 +55,20 @@ export function printReportHtml(html: string): void {
         frame.remove();
         URL.revokeObjectURL(blobUrl);
       }, 500);
-    win.addEventListener?.("afterprint", cleanup);
+    win.addEventListener?.("afterprint", () => {
+      cleanup();
+      done();
+    });
 
     win.focus();
     win.print();
 
-    // Fallback cleanup for browsers that don't fire afterprint.
+    // Fallback for browsers that don't fire afterprint.
     window.setTimeout(() => {
       document.getElementById(FRAME_ID)?.remove();
       URL.revokeObjectURL(blobUrl);
     }, 60_000);
+    window.setTimeout(done, 120_000);
   };
 
   frame.src = blobUrl;

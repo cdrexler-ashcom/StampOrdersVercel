@@ -78,7 +78,8 @@ export interface OrderLine {
  * simply absent, not an error.
  */
 export interface JobCard {
-  orderId: number;
+  /** Null only for a reprint by job number when no live or archived order has a line for the job. */
+  orderId: number | null;
   jobNo: string;
   custInfo: string | null;
   date: string | null;
@@ -94,12 +95,9 @@ export interface JobCard {
   holdMemo: string | null;
 }
 
-/** GET /api/job-cards — the job cards of every live order in a run range, for batch printing. */
-export interface JobCardRunResult {
-  startRun: number | null;
-  endRun: number | null;
-  /** How many live orders the range matched. Some may have no stamp job, so no card. */
-  orderCount: number;
+/** GET /api/job-cards/corrected — the cards ready to print (status Corrected, not yet exported). */
+export interface JobCardReadyResult {
+  count: number;
   cards: JobCard[];
 }
 
@@ -866,10 +864,21 @@ export interface ProofColourOption {
   name: string;
 }
 
-/** One selectable invoicing company, carrying its StateInvoice.EmailFrom. */
+/** One row of the Proofs page's recent-jobs list: a job that exists in Soset, not yet checked. */
+export interface ProofRecentJob {
+  jobNo: string;
+  date: string | null;
+  customerInfo: string | null;
+  productId: string | null;
+  quantity: number | null;
+}
+
+/** One selectable invoicing company, carrying its StateInvoice.EmailFrom and Name. */
 export interface ProofInvoiceCompOption {
   state: string;
   emailFrom: string | null;
+  /** The company's name, used in the subject when the company is changed. */
+  name?: string | null;
 }
 
 /** GET /api/proofs/{jobNo} — the proof screen's defaults, from txJobNo_Validate. */

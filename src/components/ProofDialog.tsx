@@ -1,6 +1,6 @@
 "use client";
 
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Download, ExternalLink, Eye, RefreshCw, Send } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
@@ -20,6 +20,13 @@ import {
   Spinner,
   Textarea,
 } from "./ui";
+
+/** The subject the old tool set when the company was changed: "Proof from {Company} - {job}". */
+const proofSubjectFor = (companyName: string, jobNo: string) =>
+  jobNo ? `Proof from ${companyName} - ${jobNo}` : `Proof from ${companyName}`;
+
+/** As the old form did on GotFocus: entering a box highlights its whole value, so typing replaces it. */
+const selectAll = (event: React.FocusEvent<HTMLInputElement>) => event.target.select();
 
 /**
  * Proof preview and email — the web equivalent of ProofSQL's frmSelect, minus its fax output
@@ -123,6 +130,7 @@ export function ProofDialog({
     setDeliveryAmt(job.deliveryAmt.toFixed(2));
     setPreviewHtml(null);
     setEmailResult(null);
+    setDefaultResult(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, job?.jobNo]);
 
@@ -138,7 +146,10 @@ export function ProofDialog({
     onSuccess: (result) =>
       setEmailResult(
         result.sent
-          ? { tone: "green", text: `Proof emailed to ${result.recipient}.` }
+          ? // The email went; if the API could not keep its copy in the proof folder it says so.
+            result.message?.includes("could not be saved")
+            ? { tone: "amber", text: result.message }
+            : { tone: "green", text: `Proof emailed to ${result.recipient}.` }
           : { tone: "amber", text: result.message ?? "The proof was not emailed." },
       ),
     onError: (error) =>
@@ -148,9 +159,43 @@ export function ProofDialog({
       }),
   });
 
+  // "Set as Default" — cmdDefault_Click: the Email Text becomes the default text for every future
+  // proof (Control.EmailText). One setting for the whole system, shared by every user, as before.
+  const queryClient = useQueryClient();
+  const [defaultResult, setDefaultResult] = useState<{ tone: "green" | "red"; text: string } | null>(
+    null,
+  );
+  const defaultMutation = useMutation({
+    mutationFn: (text: string) => proofs.setDefaultMessage(text),
+    onSuccess: () => {
+      // The job lookup carries the default text, so refresh it for the next job opened.
+      queryClient.invalidateQueries({ queryKey: ["proof", "job"] });
+      setDefaultResult({ tone: "green", text: "Saved as the default email text for every proof." });
+    },
+    onError: (error) =>
+      setDefaultResult({
+        tone: "red",
+        text: error instanceof Error ? error.message : "The default could not be saved.",
+      }),
+  });
+
+  const setAsDefault = () => {
+    setDefaultResult(null);
+    if (
+      !window.confirm(
+        "Make this the default email text for every proof, for all users? It replaces the current default.",
+      )
+    ) {
+      return;
+    }
+    defaultMutation.mutate(messageText);
+  };
+
   const selectedColour = job?.colours.find((c) => c.colourId === colourId);
 
   const problems: string[] = [];
+  // The old form refused a price code that was not a whole number (txPriceCode_Validate).
+  if (!/^-?d+$/.test(priceCode.trim())) problems.push("Price code must be a whole number.");
   if (price === "" || !Number.isFinite(Number(price)))
     problems.push("Price must be a number.");
   if (!Number.isFinite(Number(discPct))) problems.push("Discount must be a number.");
@@ -196,6 +241,29 @@ export function ProofDialog({
     emailMutation.mutate({ preview, subject, emailFrom, messageText });
   };
 
+  // Alt+P previews and Alt+S sends, as the legacy "&Preview PDF" and "&Send" buttons did. They do
+  // exactly what the buttons do (same disabled rules; Send still asks "Do you really want to send
+  // this now?"). Held in a ref so the one window listener always calls the latest render's
+  // handler, and it only listens while the dialog is open.
+  const keyHandlerRef = useRef<(event: KeyboardEvent) => void>(() => {});
+  keyHandlerRef.current = (event) => {
+    if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.shiftKey || !event.altKey) return;
+    const key = event.key.toLowerCase();
+    if (key === "p") {
+      event.preventDefault();
+      if (job && problems.length === 0 && !previewMutation.isPending) generate();
+    } else if (key === "s") {
+      event.preventDefault();
+      if (job && problems.length === 0 && email.trim() && !emailMutation.isPending) sendEmail();
+    }
+  };
+  useEffect(() => {
+    if (!open) return;
+    const listener = (event: KeyboardEvent) => keyHandlerRef.current(event);
+    window.addEventListener("keydown", listener);
+    return () => window.removeEventListener("keydown", listener);
+  }, [open]);
+
   // Email From follows the selected Company — each has its own StateInvoice.EmailFrom — so
   // switching companies re-populates it, the way the legacy screen re-read SendFromEmail on
   // txJobNo_Validate. The operator can still edit it afterwards.
@@ -203,6 +271,11 @@ export function ProofDialog({
     setInvoiceComp(state);
     const match = job?.invoiceComps.find((c) => c.state === state);
     setEmailFrom(match?.emailFrom ?? "");
+    // The subject follows the company too, as cbInvoiceComp_Click did: "Proof from {Company} - {job}".
+    // (The company's code stands in for a name the company doesn't have.) Changing the company
+    // replaces any subject already typed, as in the old tool.
+    const companyName = match?.name?.trim() || state;
+    setSubject(job ? proofSubjectFor(companyName, job.jobNo) : `Proof from ${companyName}`);
   };
 
   // Mirrors the legacy Insert Price / Insert Delivery buttons: <price> and <delivery> tokens
@@ -249,7 +322,7 @@ export function ProofDialog({
             title={
               !email.trim()
                 ? "Enter an email address to send the proof."
-                : undefined
+                : "Email the proof to the customer (Alt+S)"
             }
           >
             <Send className="size-3.5" />
@@ -260,6 +333,7 @@ export function ProofDialog({
             onClick={generate}
             loading={previewMutation.isPending}
             disabled={!job || problems.length > 0}
+            title="Preview the proof (Alt+P)"
           >
             <Eye className="size-3.5" />
             Preview
@@ -304,7 +378,11 @@ export function ProofDialog({
                   <Input value={job.accountNo} disabled readOnly />
                 </Field>
                 <Field label="Customer">
-                  <Input value={custTitle} onChange={(e) => setCustTitle(e.target.value)} />
+                  <Input
+                    value={custTitle}
+                    onFocus={selectAll}
+                    onChange={(e) => setCustTitle(e.target.value)}
+                  />
                 </Field>
               </div>
 
@@ -334,7 +412,9 @@ export function ProofDialog({
                 <Field label="Price code">
                   <Input
                     type="number"
+                    step="1"
                     value={priceCode}
+                    onFocus={selectAll}
                     onChange={(e) => setPriceCode(e.target.value)}
                   />
                 </Field>
@@ -344,6 +424,7 @@ export function ProofDialog({
                     min="0"
                     step="0.01"
                     value={price}
+                    onFocus={selectAll}
                     onChange={(e) => setPrice(e.target.value)}
                   />
                 </Field>
@@ -356,6 +437,7 @@ export function ProofDialog({
                     min="0"
                     step="0.01"
                     value={discPct}
+                    onFocus={selectAll}
                     onChange={(e) => setDiscPct(e.target.value)}
                   />
                 </Field>
@@ -382,6 +464,7 @@ export function ProofDialog({
                     step="0.01"
                     value={deliveryAmt}
                     disabled={deliveryIncluded}
+                    onFocus={selectAll}
                     onChange={(e) => setDeliveryAmt(e.target.value)}
                   />
                 </Field>
@@ -391,7 +474,12 @@ export function ProofDialog({
                 <Field label="Email">
                   {/* First tab stop: the customer feedback asks for the cursor to start here.
                       The fields above it are read-only or already filled from the job. */}
-                  <Input autoFocus value={email} onChange={(e) => setEmail(e.target.value)} />
+                  <Input
+                    autoFocus
+                    value={email}
+                    onFocus={selectAll}
+                    onChange={(e) => setEmail(e.target.value)}
+                  />
                 </Field>
                 <Field label="Email from" hint="Follows Company — editable.">
                   <Input
@@ -429,7 +517,21 @@ export function ProofDialog({
                 <Button size="sm" variant="secondary" onClick={() => insertToken("<delivery>")}>
                   Insert delivery
                 </Button>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={setAsDefault}
+                  loading={defaultMutation.isPending}
+                  title="Save this text as the default for every future proof (all users)"
+                >
+                  Set as default
+                </Button>
               </div>
+              {defaultResult && (
+                <Notice tone={defaultResult.tone} title="Default email text">
+                  {defaultResult.text}
+                </Notice>
+              )}
 
               <Field label="Extra text" hint="Appended to the proof, optional.">
                 <Textarea

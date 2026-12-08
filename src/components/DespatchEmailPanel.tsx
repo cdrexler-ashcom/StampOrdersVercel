@@ -15,6 +15,7 @@ import {
   Td,
   Th,
 } from "@/components/ui";
+import { InvoicePdfViewer } from "@/components/InvoicePdfViewer";
 import { tracking } from "@/lib/endpoints";
 import { text } from "@/lib/format";
 import type { ArchiveHeader, EmailBatchResult } from "@/types/api";
@@ -28,13 +29,16 @@ import type { ArchiveHeader, EmailBatchResult } from "@/types/api";
  *              address, no email sent yet. Afterwards it says how many were emailed, and if any
  *              failed, lists them (the legacy form wrote a log file and opened it in Notepad).
  *              Nothing ready: "No Invoices to Send."
- *  * Preview   ticked, Send Now sends nothing and does not ask: it shows which invoices WOULD be
- *              emailed. (The legacy preview opened the invoice report for the batch in a viewer.)
+ *  * Preview   ticked, Send Now sends nothing and does not ask: it lists the invoices that WOULD be
+ *              emailed, and View opens each one as the PDF that will be attached (with Previous and
+ *              Next to step through the batch). The legacy preview opened the invoice report for
+ *              the whole batch in one viewer.
  *  * Cancel    leaves the screen.
  *
  * Differences from the legacy screen: it does not stop the whole run when the mail server fails
- * (the API carries on and reports each failure), and the email body is the API's despatch
- * notification rather than the legacy text with the invoice PDF attached.
+ * (the API carries on and reports each failure), and the email wording is the API's despatch
+ * notification rather than the legacy text. As in the legacy form, the invoice is attached as a PDF;
+ * an invoice whose PDF cannot be made is reported below as not sent, and can be sent again.
  */
 export function DespatchEmailPanel() {
   const router = useRouter();
@@ -43,6 +47,13 @@ export function DespatchEmailPanel() {
   const [preview, setPreview] = useState(false);
   const [confirmSend, setConfirmSend] = useState(false);
   const [previewRows, setPreviewRows] = useState<ArchiveHeader[] | null>(null);
+  // Which invoice of the preview is being looked at (null = the list).
+  const [viewIndex, setViewIndex] = useState<number | null>(null);
+  const viewing = viewIndex !== null ? (previewRows?.[viewIndex] ?? null) : null;
+  const closePreview = () => {
+    setViewIndex(null);
+    setPreviewRows(null);
+  };
   const [result, setResult] = useState<EmailBatchResult | null>(null);
   const [nothingToSend, setNothingToSend] = useState(false);
 
@@ -176,32 +187,72 @@ export function DespatchEmailPanel() {
 
       <Modal
         open={previewRows !== null}
-        onClose={() => setPreviewRows(null)}
-        title="Invoices ready to email"
-        description="Preview only: nothing has been sent."
-        width="lg"
-        footer={<Button onClick={() => setPreviewRows(null)}>Close</Button>}
+        onClose={closePreview}
+        title={
+          viewing
+            ? `Invoice ${text(viewing.invoiceNo)} (${(viewIndex ?? 0) + 1} of ${previewRows?.length ?? 0})`
+            : "Invoices ready to email"
+        }
+        description={
+          viewing
+            ? `This is the PDF attached to the email to ${text(viewing.email)}. Nothing has been sent.`
+            : "Preview only: nothing has been sent. View shows each invoice as it will be attached."
+        }
+        width="xl"
+        footer={
+          viewing ? (
+            <>
+              <Button onClick={() => setViewIndex(null)}>Back to list</Button>
+              <Button disabled={(viewIndex ?? 0) <= 0} onClick={() => setViewIndex((viewIndex ?? 0) - 1)}>
+                Previous
+              </Button>
+              <Button
+                disabled={(viewIndex ?? 0) >= (previewRows?.length ?? 0) - 1}
+                onClick={() => setViewIndex((viewIndex ?? 0) + 1)}
+              >
+                Next
+              </Button>
+              <Button onClick={closePreview}>Close</Button>
+            </>
+          ) : (
+            <Button onClick={closePreview}>Close</Button>
+          )
+        }
       >
-        <Table>
-          <thead>
-            <tr>
-              <Th>Invoice</Th>
-              <Th>Customer</Th>
-              <Th>Email</Th>
-              <Th>Consignment</Th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-slate-100">
-            {previewRows?.map((invoice) => (
-              <tr key={invoice.id}>
-                <Td>{text(invoice.invoiceNo)}</Td>
-                <Td>{text(invoice.custTitle)}</Td>
-                <Td>{text(invoice.email)}</Td>
-                <Td>{text(invoice.trackingNo?.trim())}</Td>
+        {viewing ? (
+          <>
+            <p className="mb-2 text-sm text-slate-600">
+              {text(viewing.custTitle)}
+              {viewing.trackingNo?.trim() ? ` · consignment ${viewing.trackingNo.trim()}` : ""}
+            </p>
+            <InvoicePdfViewer invoiceNo={viewing.invoiceNo?.trim() ?? ""} />
+          </>
+        ) : (
+          <Table>
+            <thead>
+              <tr>
+                <Th>Invoice</Th>
+                <Th>Customer</Th>
+                <Th>Email</Th>
+                <Th>Consignment</Th>
+                <Th />
               </tr>
-            ))}
-          </tbody>
-        </Table>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {previewRows?.map((invoice, index) => (
+                <tr key={invoice.id}>
+                  <Td>{text(invoice.invoiceNo)}</Td>
+                  <Td>{text(invoice.custTitle)}</Td>
+                  <Td>{text(invoice.email)}</Td>
+                  <Td>{text(invoice.trackingNo?.trim())}</Td>
+                  <Td>
+                    <Button onClick={() => setViewIndex(index)}>View</Button>
+                  </Td>
+                </tr>
+              ))}
+            </tbody>
+          </Table>
+        )}
       </Modal>
     </>
   );

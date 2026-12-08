@@ -22,13 +22,14 @@ import type { ArchiveHeader, ArchiveLine } from "@/types/api";
 
 type Detail = { invoice: ArchiveHeader; lines: ArchiveLine[] };
 
-/**
- * The old email text said "Please see attached PDF file." The new email carries the invoice details
- * in its body rather than a PDF, so the default says that instead.
- */
-const DEFAULT_MESSAGE = "Please find your invoice below.";
+/** The old form's email text. The invoice is attached as a PDF, as it was in the old app. */
+const DEFAULT_MESSAGE = "Please see attached PDF file.";
 
 const looksLikeAnEmail = (value: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
+
+/** The subject filled in until the person types their own. */
+const defaultSubject = (invoiceNo: string, docket: boolean) =>
+  `${docket ? "Delivery docket" : "Invoice"} ${invoiceNo}`;
 
 /**
  * Reprint Invoice — a port of Reprint.frm: pick ONE posted invoice by number and print, preview or
@@ -42,13 +43,15 @@ const looksLikeAnEmail = (value: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(va
  *  * Print Delivery Docket   Prints the delivery docket (no prices) instead of the invoice.
  *  * Print / Preview Print opens the browser's print dialog; Preview shows the document first.
  *  * Email           Needs an address ("An email address must be entered."), asks "OK to email this
- *                    invoice?", then sends it with the Subject and Text typed in Email Details.
+ *                    invoice?", then sends it with the Subject and Text typed in Email Details. With
+ *                    Print Delivery Docket ticked it emails the delivery docket PDF instead of the
+ *                    invoice, as the legacy form did, and the email carries no prices.
  *  * Exit            Leaves the screen.
  *
  * Differences from the legacy form: the document is printed by the browser, so the printer is chosen
- * in the print dialog; the email carries the invoice details in its body instead of a PDF
- * attachment (so Print Delivery Docket only affects Print and Preview); and the Subject is not
- * remembered between sessions (the legacy form saved it back to the Control record on exit).
+ * in the print dialog; the invoice email attaches the invoice as a PDF (`{InvoiceNo}.pdf`) and also
+ * shows the invoice details in its body; and the Subject is not remembered between sessions (the
+ * legacy form saved it back to the Control record on exit).
  */
 export function ReprintInvoicePanel() {
   const router = useRouter();
@@ -88,7 +91,7 @@ export function ReprintInvoicePanel() {
       });
       setDetail(found);
       setEmailTo(found.invoice.email?.trim() ?? "");
-      if (!subjectEdited.current) setSubject(`Invoice ${no}`);
+      if (!subjectEdited.current) setSubject(defaultSubject(no, docket));
       return found;
     } catch (error) {
       setDetail(null);
@@ -160,17 +163,27 @@ export function ReprintInvoicePanel() {
       invoices.email(invoiceNo.trim(), emailTo.trim(), {
         subject: subject.trim(),
         message: message.trim(),
+        deliveryDocket: docket,
       }),
     onSuccess: (result) =>
       setSent(
         result.sent
-          ? { tone: "green", text: `The invoice was sent successfully to ${result.recipient}.` }
-          : { tone: "amber", text: result.message ?? "The invoice was not emailed." },
+          ? {
+              tone: "green",
+              text: `The ${docket ? "delivery docket" : "invoice"} was sent successfully to ${result.recipient}.`,
+            }
+          : {
+              tone: "amber",
+              text: result.message ?? `The ${docket ? "delivery docket" : "invoice"} was not emailed.`,
+            },
       ),
     onError: (error) =>
       setSent({
         tone: "red",
-        text: error instanceof Error ? error.message : "The invoice could not be emailed.",
+        text:
+          error instanceof Error
+            ? error.message
+            : `The ${docket ? "delivery docket" : "invoice"} could not be emailed.`,
       }),
   });
 
@@ -208,7 +221,14 @@ export function ReprintInvoicePanel() {
                 <Checkbox
                   label="Print Delivery Docket"
                   checked={docket}
-                  onChange={(event) => setDocket(event.target.checked)}
+                  onChange={(event) => {
+                    const ticked = event.target.checked;
+                    setDocket(ticked);
+                    // Keep the filled-in subject in step until the person has typed their own.
+                    if (!subjectEdited.current && invoiceNo.trim()) {
+                      setSubject(defaultSubject(invoiceNo.trim(), ticked));
+                    }
+                  }}
                 />
               </div>
             </div>
@@ -290,7 +310,9 @@ export function ReprintInvoicePanel() {
             </>
           }
         >
-          <p className="text-sm text-slate-700">OK to email this invoice?</p>
+          <p className="text-sm text-slate-700">
+            {docket ? "OK to email this delivery docket?" : "OK to email this invoice?"}
+          </p>
         </Modal>
 
         <Modal

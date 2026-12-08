@@ -18,7 +18,7 @@ import type {
   InvoiceRunRequest,
   InvoiceRunResult,
   JobCard,
-  JobCardRunResult,
+  JobCardReadyResult,
   OpenItem,
   OrderHeader,
   OrderLine,
@@ -30,6 +30,7 @@ import type {
   PriceResult,
   ProcessReceiptsResult,
   ProofJobResponse,
+  ProofRecentJob,
   ProofPreviewRequest,
   ProofEmailRequest,
   Receipt,
@@ -137,11 +138,20 @@ export const orders = {
 
 export const jobCards = {
   /**
-   * GET /api/job-cards — every live order's job cards in a run range (both ends inclusive).
-   * RunNo is text on the API, which compares it as a number, so "10" falls after "2".
+   * GET /api/job-cards/corrected — the cards ready to print, as the old Print Job Cards form chose
+   * them: Soset stamps with status Corrected that are not yet exported. No run.
    */
-  forRuns: (startRun: number, endRun: number) =>
-    api.get<JobCardRunResult>("/api/job-cards", { startRun, endRun }),
+  corrected: () => api.get<JobCardReadyResult>("/api/job-cards/corrected"),
+
+  /**
+   * GET /api/job-cards/{jobNo} — one job's card straight from Soset, as the old Reprint Job Card
+   * form did, so it also works for a job on an invoice that has been posted. Answers 404 when
+   * Soset has no stamp for the job number.
+   */
+  forJob: (jobNo: string) => api.get<JobCard>(`/api/job-cards/${encodeURIComponent(jobNo)}`),
+
+  /** GET /api/job-cards/{jobNo}/image — the stamp artwork printed on the card, or 404 if none. */
+  imageUrl: (jobNo: string) => `/api/job-cards/${encodeURIComponent(jobNo)}/image`,
 };
 
 // --- Invoicing --------------------------------------------------------------------------
@@ -186,6 +196,13 @@ export const invoices = {
     } = {},
   ) => api.get<ArchiveHeader[]>("/api/invoices/history", params),
 
+  /**
+   * GET /api/invoices/history/{invoiceNo}/pdf — the PDF that is attached to the invoice's emails
+   * (with `docket`, its delivery docket). A path for `api.getBlob`, not a link to open directly.
+   */
+  pdfUrl: (invoiceNo: string, docket = false) =>
+    `/api/invoices/history/${encodeURIComponent(invoiceNo)}/pdf${docket ? "?docket=true" : ""}`,
+
   /** GET /api/invoices/history/{invoiceNo} */
   historyDetail: (invoiceNo: string) =>
     api.get<{ invoice: ArchiveHeader; lines: ArchiveLine[] }>(
@@ -194,17 +211,19 @@ export const invoices = {
 
   /**
    * POST /api/invoices/history/{invoiceNo}/email — sends the invoice to the customer (E1).
-   * `subject` and `message` are optional: blank uses the standard subject and greeting.
+   * `subject` and `message` are optional: blank uses the standard subject and greeting. The invoice
+   * is attached as a PDF; with `deliveryDocket` the delivery docket (no prices) is sent instead.
    */
   email: (
     invoiceNo: string,
     toOverride?: string,
-    extra?: { subject?: string; message?: string },
+    extra?: { subject?: string; message?: string; deliveryDocket?: boolean },
   ) =>
     api.post<EmailSendResult>(`/api/invoices/history/${encodeURIComponent(invoiceNo)}/email`, {
       ...(toOverride ? { toOverride } : {}),
       ...(extra?.subject ? { subject: extra.subject } : {}),
       ...(extra?.message ? { message: extra.message } : {}),
+      ...(extra?.deliveryDocket ? { deliveryDocket: true } : {}),
     }),
 };
 
@@ -414,6 +433,9 @@ export const soset = {
 // --- Proofs -----------------------------------------------------------------------------
 
 export const proofs = {
+  /** GET /api/proofs/recent — the 25 newest jobs in Soset, newest first. */
+  recent: () => api.get<ProofRecentJob[]>("/api/proofs/recent"),
+
   /** GET /api/proofs/{jobNo} — the proof screen's defaults, from txJobNo_Validate. */
   job: (jobNo: string, signal?: AbortSignal) =>
     api.get<ProofJobResponse>(`/api/proofs/${encodeURIComponent(jobNo)}`, undefined, signal),
@@ -427,6 +449,13 @@ export const proofs = {
   /** POST /api/proofs/email — emails the proof to the customer as a PDF (ProofSQL btAccept). */
   email: (body: ProofEmailRequest) =>
     api.post<EmailSendResult>("/api/proofs/email", body),
+
+  /**
+   * PUT /api/proofs/default-message — saves the email text as the default for every future proof
+   * (ProofSQL's Set as Default button). One setting for the whole system.
+   */
+  setDefaultMessage: (messageText: string) =>
+    api.put<void>("/api/proofs/default-message", { messageText }),
 };
 
 // --- Health -----------------------------------------------------------------------------
@@ -514,4 +543,22 @@ export const auth = {
 
   /** GET /api/auth/me — validates the current token and returns the identity. */
   me: () => api.get<CurrentUser>("/api/auth/me"),
+};
+
+// --- Exports ----------------------------------------------------------------------------
+
+export const exportsApi = {
+  /**
+   * GET /api/exports/consignments.csv — the Toll consignment file PrtInvoice.frm wrote for runs 2
+   * and 6, one row per despatched invoice (credits left out). Filters are optional; `runNo` is the
+   * run the invoice was raised on and `from`/`to` bound the invoice date.
+   */
+  consignmentsCsv: (filters: { from?: string; to?: string; runNo?: string }) => {
+    const query = new URLSearchParams();
+    if (filters.from) query.set("from", filters.from);
+    if (filters.to) query.set("to", filters.to);
+    if (filters.runNo) query.set("runNo", filters.runNo);
+    const suffix = query.toString();
+    return api.getBlob(`/api/exports/consignments.csv${suffix ? `?${suffix}` : ""}`);
+  },
 };
