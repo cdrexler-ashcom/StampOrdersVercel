@@ -195,7 +195,7 @@ export function ProofDialog({
 
   const problems: string[] = [];
   // The old form refused a price code that was not a whole number (txPriceCode_Validate).
-  if (!/^-?d+$/.test(priceCode.trim())) problems.push("Price code must be a whole number.");
+  if (!/^-?\d+$/.test(priceCode.trim())) problems.push("Price code must be a whole number.");
   if (price === "" || !Number.isFinite(Number(price)))
     problems.push("Price must be a number.");
   if (!Number.isFinite(Number(discPct))) problems.push("Discount must be a number.");
